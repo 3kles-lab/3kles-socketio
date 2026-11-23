@@ -1,3 +1,15 @@
+# [3.0.0](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/compare/v2.4.1...v3.0.0) (2026-11-23)
+
+
+### Features
+
+* change amqbroker 2.x.x to 3.x.x ([b980fbf](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/commit/b980fbfa8daf62818408bd0a2740d78be61a5d1d))
+
+
+### BREAKING CHANGES
+
+* rework to use amqpbroker 3.x
+
 ## [2.4.1](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/compare/v2.4.0...v2.4.1) (2026-07-31)
 
 
