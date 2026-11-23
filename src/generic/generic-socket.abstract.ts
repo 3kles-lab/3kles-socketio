@@ -11,6 +11,13 @@ import { RoomOperationResult } from './access/room-access.interface';
 export const authRequired = process.env.JWT_AUTHENTICATION === 'true' || false;
 export const jwtSecretKey = process.env.JWT_SECRET_KEY;
 
+const PERSONAL_ROOM_PREFIX = '@user:';
+const MESSAGE_DESTINATIONS = ['to', 'room', 'broadcast'] as const;
+
+function personalRoom(userId: string): string {
+    return `${PERSONAL_ROOM_PREFIX}${userId}`;
+}
+
 export abstract class AbstractGenericSocket implements IGenericSocket {
     public readonly io: Server;
     private readonly users: Map<string, any> = new Map<string, any>();
@@ -108,13 +115,6 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
 
     protected initConnection(): void {
         this.io.on('connection', async (socket) => {
-            await this.onConnection(socket);
-
-            await this.onNewUserConnected({
-                sessionID: socket.data.sessionID,
-                userID: socket.data.userID,
-            });
-
             this.listeners.forEach((listener) => {
                 socket.on(listener.event, (args) => {
                     listener.listener(socket, args);
@@ -141,6 +141,30 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
 
             socket.on('connect_error', async (err) => await this.handleErrors(err));
             socket.on('connect_failed', async (err) => await this.handleErrors(err));
+
+            try {
+                await this.onConnection(socket);
+            } catch (error) {
+                socket.disconnect();
+                await this.handleErrors(error);
+                return;
+            }
+
+            if (!socket.connected) {
+                return;
+            }
+
+            try {
+                await this.onNewUserConnected({
+                    sessionID: socket.data.sessionID,
+                    userID: socket.data.userID,
+                });
+            } catch (error) {
+                this.logger.error?.('Failed to publish new_user_connected', {
+                    userID: socket.data.userID,
+                    error,
+                });
+            }
         });
     }
 
@@ -207,23 +231,54 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
         next();
     }
 
-    protected async emitMessage(message: IGenericMessage): Promise<void> {
-        if (message.to) {
-            const user = Array.from(this.users.values())
-                .filter((user) => user.connected)
-                .find((user) => user.userID === message.to);
+    protected async emitMessage(message: unknown): Promise<void> {
+        if (!message || typeof message !== 'object' || Array.isArray(message)) {
+            throw new Error('Invalid message: expected an object');
+        }
 
-            if (user) {
-                this.io.to(user.userID).emit(message.type || 'notification', message.content);
+        const destinations = MESSAGE_DESTINATIONS.filter((key) => Object.prototype.hasOwnProperty.call(message, key));
+        if (destinations.length !== 1) {
+            throw new Error('Invalid message: expected exactly one of to, room, or broadcast');
+        }
+
+        const { to, room, broadcast, type, content } = message as IGenericMessage;
+        const event = type || 'notification';
+
+        switch (destinations[0]) {
+            case 'to': {
+                if (typeof to !== 'string' || !to.trim()) {
+                    throw new Error('Invalid destination user');
+                }
+
+                const user = Array.from(this.users.values()).find((user) => user.connected && user.userID === to);
+                if (user) {
+                    this.io.to(personalRoom(user.userID)).emit(event, content);
+                }
+                return;
             }
-        } else if (message.room) {
-            this.io.to(message.room).emit(message.type || 'notification', message.content);
-        } else {
-            this.io.emit(message.type || 'notification', message.content);
+            case 'room':
+                if (typeof room !== 'string' || !room.trim() || room.startsWith(PERSONAL_ROOM_PREFIX)) {
+                    throw new Error('Invalid destination room');
+                }
+                this.io.to(room).emit(event, content);
+                return;
+            case 'broadcast':
+                if (broadcast !== true) {
+                    throw new Error('Invalid destination broadcast: expected true');
+                }
+                this.io.emit(event, content);
         }
     }
 
     protected async onConnection(socket: Socket<any, any, any>): Promise<void> {
+        const room = personalRoom(socket.data.userID);
+        await socket.join(room);
+
+        if (!socket.connected) {
+            await socket.leave(room);
+            return;
+        }
+
         this.users.set(socket.data.sessionID, {
             userID: socket.data.userID,
             connected: true,
@@ -234,8 +289,6 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
             sessionID: socket.data.sessionID,
             userID: socket.data.userID,
         });
-
-        socket.join(socket.data.userID);
     }
 
     protected async onSubscribe(socket: Socket<any>, requestedRooms: string | string[]): Promise<RoomOperationResult | RoomOperationResult[]> {
@@ -244,7 +297,7 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
         const rooms = Array.isArray(requestedRooms) ? [...new Set(requestedRooms)] : [requestedRooms];
 
         for (const room of rooms) {
-            if (!this.isValidRoom(room)) {
+            if (!this.isClientRoom(room)) {
                 this.logger.warn?.('Room not valid', {
                     userID: socket.data.userID,
                     room,
@@ -299,7 +352,7 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
     }
 
     protected async onUnsubscribe(socket: Socket<any>, room: string): Promise<RoomOperationResult> {
-        if (!this.isValidRoom(room)) {
+        if (!this.isClientRoom(room)) {
             this.logger.warn?.('Room not valid', {
                 userID: socket.data.userID,
                 room,
@@ -372,6 +425,10 @@ export abstract class AbstractGenericSocket implements IGenericSocket {
 
     protected isValidRoom(room: unknown): room is string {
         return typeof room === 'string' && room.length > 0 && room.length <= 200 && /^[a-zA-Z0-9:_-]+$/.test(room);
+    }
+
+    private isClientRoom(room: unknown): room is string {
+        return typeof room === 'string' && !room.startsWith(PERSONAL_ROOM_PREFIX) && this.isValidRoom(room);
     }
 
     protected async canAccessRoom(socket: Socket, room: string, action: 'subscribe' | 'unsubscribe'): Promise<boolean> {

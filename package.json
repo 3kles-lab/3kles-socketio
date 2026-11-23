@@ -25,7 +25,7 @@
   "author": "3Kles Lab",
   "license": "ISC",
   "dependencies": {
-    "@3kles/3kles-amqpbroker": "^2.0.0",
+    "@3kles/3kles-amqpbroker": "^3.3.2",
     "dotenv": "^16.0.3",
     "jsonwebtoken": "^9.0.2",
     "socket.io": "4.7.2",

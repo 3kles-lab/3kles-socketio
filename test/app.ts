@@ -1,22 +1,24 @@
-import { MessageBroker } from '@3kles/3kles-amqpbroker';
+import { ConnectionManager, connectionManagerConfigFromEnv, MessageBroker } from '@3kles/3kles-amqpbroker';
 import { GenericSocket } from '../src/generic/generic-socket';
 import { GenericApp } from '@3kles/3kles-corebe';
 
 (async () => {
     process.env.RABBITMQ_USERNAME = 'guest';
     process.env.RABBITMQ_PASSWORD = 'guest';
-    process.env.RABBITMQ_URL = '192.168.111.63';
+    process.env.RABBITMQ_HOST = '192.168.111.63';
     process.env.RABBITMQ_PROTOCOL = 'amqp';
     process.env.RABBITMQ_PORT = '5672';
     process.env.PATTERNS = 'process.event';
     process.env.EXCHANGE = 'cockpitdata.event';
     process.env.JWKS_URI = 'https://mingle-sso.eu1.inforcloudsuite.com/ext/infor/oauthtoken/jwks';
 
-    const broker = await MessageBroker.getInstance();
+    const connectionManager = await ConnectionManager.create('socket-notifications', connectionManagerConfigFromEnv());
+    const broker = await MessageBroker.create('socket-notifications', { connectionManager });
 
     const app = new GenericApp();
     const server = app.startApp(1234);
     const genericSocket = new GenericSocket(broker, server, {
+        logger: console,
         roomAccessControlRequired: false,
         roomAccessControl: (context) => {
             if (context.action === 'unsubscribe') {

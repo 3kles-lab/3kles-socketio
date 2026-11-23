@@ -1,6 +1,6 @@
 import * as http from 'http';
 import { AbstractGenericSocket } from './generic-socket.abstract';
-import { MessageBroker } from '@3kles/3kles-amqpbroker';
+import type { MessageBroker } from '@3kles/3kles-amqpbroker';
 import { GenericSocketOptions } from './generic-socket.interface';
 
 export class GenericSocket extends AbstractGenericSocket {
@@ -15,7 +15,7 @@ export class GenericSocket extends AbstractGenericSocket {
     public async start(): Promise<void> {
         await super.start();
 
-        const patterns = process.env.PATTERNS ? Array.from(new Set(process.env.PATTERNS.split(','))) : '#';
+        const patterns = [...new Set((process.env.PATTERNS || '#').split(','))];
         const exchange = process.env.EXCHANGE || 'event';
 
         this.logger.info?.('Broker subscribe', {
@@ -24,25 +24,23 @@ export class GenericSocket extends AbstractGenericSocket {
         });
 
         try {
-            await this.broker.subscribeExchange(
-                '',
-                exchange,
-                patterns,
-                'topic',
-                async (msg, ack) => {
-                    if (msg) {
-                        try {
-                            const notification = JSON.parse(msg.content.toString());
-                            await this.emitMessage(notification);
-                        } catch (error) {
-                            this.logger.error?.('Failed to process notification message', {
-                                error,
-                            });
-                        }
-                        ack();
-                    }
+            await this.broker.setupExchangeConsumer(
+                {
+                    exchange,
+                    exchangeType: 'topic',
+                    exchangeOptions: { durable: false },
+                    queue: '',
+                    queueOptions: { durable: false, exclusive: true, autoDelete: true },
+                    routingKeys: patterns,
                 },
-                { durable: false },
+                async (_message, context) => {
+                    try {
+                        await this.emitMessage(context.json());
+                    } catch (error) {
+                        this.logger.error?.('Failed to process notification message', { error });
+                    }
+                    context.ack();
+                },
             );
         } catch (error) {
             this.logger.error?.('Broker subscribe error', {
@@ -52,10 +50,13 @@ export class GenericSocket extends AbstractGenericSocket {
     }
 
     protected async onNewUserConnected(user: any): Promise<void> {
-        const detectNewUser = process.env.DETECT_NEW_USER === 'true' || false;
-
-        if (detectNewUser) {
-            this.broker.send('new_user_connected', Buffer.from(JSON.stringify(user)), { persistent: true });
+        if (process.env.DETECT_NEW_USER === 'true') {
+            await this.broker.sendToQueueInput({
+                queue: 'new_user_connected',
+                assertQueue: { durable: true },
+                payload: Buffer.from(JSON.stringify(user)),
+                options: { persistent: true },
+            });
         }
     }
 }
