@@ -1,3 +1,10 @@
+## [3.0.1](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/compare/v3.0.0...v3.0.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency uuid to v11 [security] ([e9f38a0](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/commit/e9f38a0982f35ca4934c7b78db3ec6f7cb962c1c))
+
 # [3.0.0](http://gitlab.3kles.local/3kles/lib/corejs/3kles-socketio/compare/v2.4.1...v3.0.0) (2026-11-23)
 
 
